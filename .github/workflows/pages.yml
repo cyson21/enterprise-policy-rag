@@ -1,0 +1,79 @@
+name: GitHub Pages demo
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build and smoke-test Pages demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      PAGES_BASE_PATH: /enterprise-policy-rag/
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install dependencies with frozen lockfile
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: Build the static demo
+        run: pnpm web:build:static
+
+      - name: Set up Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+          install-dependencies: true
+
+      - name: Smoke-test the demo under the Pages path
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          cat > "$RUNNER_TEMP/chrome-pages" <<'SH'
+          #!/usr/bin/env bash
+          exec "$CHROME_BIN" --no-sandbox --disable-dev-shm-usage "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/chrome-pages"
+          CHROME_PATH="$RUNNER_TEMP/chrome-pages" pnpm web:smoke:static
+
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: web/dist
+
+  deploy:
+    name: Deploy Pages demo
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
